@@ -25,6 +25,15 @@ public struct SlideClick: Equatable, Sendable {
     public var removed = false
     /// Added or renumbered on the review screen: always kept as is, never treated as a slip.
     public var edited = false
+    /// Timed from a recording of the song: `time` is seconds into the song itself, not since
+    /// Record was pressed, so nothing needs lining up.
+    public var isExact = false
+    /// When its first word is sung. Its cue fires `leadSeconds` before that, but not before `notBefore`.
+    public var sung: Double?
+    /// The previous line's last word; showing this slide sooner would cut that line off.
+    public var notBefore: Double?
+    /// Something to check, from timing it ("Not heard, check").
+    public var note: String?
 
     public init(time: Double, slide: Int, group: String, text: String) {
         self.time = time; self.slide = slide; self.group = group; self.text = text
@@ -183,9 +192,12 @@ public enum CueEngine {
         var repeated: [String] = []
         var early = 0
         for (k, c) in clicks.enumerated() {
-            var beat = intercept + slope * (c.time + c.nudge - leadSeconds)
+            // Rounded to a quarter beat before the nudge, so a small nudge always counts.
+            var beat = ((intercept + slope * (c.time - leadSeconds)) * 4).rounded() / 4 + slope * c.nudge
             if beat < 0 { early += 1 }
-            beat = min(max((beat * 4).rounded() / 4, 0), total - 0.01)
+            beat = min(max(beat, 0), total - 0.01)
+            beat = keptInSection(beat, clicked: intercept + slope * c.time, starts: starts,
+                                 plays: { firstIndex[arrangement[$0].id] == $0 })
             let i = starts.lastIndex { $0 <= beat } ?? 0
             let s = arrangement[i]
             // Cues belong to a section, so a section Prime plays twice fires them both times.
@@ -203,9 +215,7 @@ public enum CueEngine {
                                  + "they'll fire at the very start.")
         }
         if !repeated.isEmpty {
-            plan.warnings.append("Prime plays the same section more than once ("
-                                 + repeated.joined(separator: ", ") + "). Its cues fire every time it "
-                                 + "plays, so slides clicked during the repeat were left out.")
+            plan.warnings.append(repeatedNote(repeated))
         }
         return plan
     }
@@ -244,6 +254,75 @@ public enum CueEngine {
         return plan
     }
 
+    /// When a click timed from a recording fires, in seconds into the song, before any nudge.
+    /// Blank slides have no sung word and stay exactly where they were put.
+    public static func fireTime(_ c: SlideClick, lead: Double) -> Double {
+        guard let sung = c.sung else { return max(0, c.time) }
+        // A slide up less than a second early is worse than losing the very end of the line before,
+        // which has been read by then: give up to half a second of its last word to get there.
+        let hold = c.notBefore.map { min($0, max(sung - 1, $0 - 0.5)) } ?? 0
+        return max(0, min(max(sung - lead, hold), sung))
+    }
+
+    /// A cue moved early out of its section into a repeat of one that already played can't be stored
+    /// there (it would fire the first time too) and would be lost, so it stops at its own section's start.
+    /// `clicked` is the beat the slide belongs on, before any lead or nudge.
+    private static func keptInSection(_ beat: Double, clicked: Double, starts: [Double],
+                                      plays isFirst: (Int) -> Bool) -> Double {
+        guard let i = starts.lastIndex(where: { $0 <= beat }), !isFirst(i),
+              let own = starts.lastIndex(where: { $0 <= clicked + 1 }), own > i, isFirst(own) else { return beat }
+        return starts[own]
+    }
+
+    /// Cues for clicks timed from a recording: their times are already positions in the song.
+    public static func planExact(clicks: [SlideClick], song: PrimeSong, leadSeconds: Double) -> CuePlan {
+        var plan = CuePlan()
+        let arrangement = song.arrangement.filter { $0.beats > 0 }
+        var starts: [Double] = []
+        var total = 0.0
+        for s in arrangement { starts.append(total); total += s.beats }
+        let duration = song.hasSections ? total * 60 / max(song.tempo, 1) : song.duration ?? 0
+        guard duration > 0 else { return plan }
+        var firstIndex: [String: Int] = [:]
+        for (i, s) in arrangement.enumerated() where firstIndex[s.id] == nil { firstIndex[s.id] = i }
+        var repeated: [String] = []
+        var tight = 0
+        for (k, c) in clicks.enumerated() where !c.removed {
+            let time = min(max(fireTime(c, lead: leadSeconds) + c.nudge, 0), duration - 0.01)
+            if let sung = c.sung, sung - time < 0.9, sung >= 1 { tight += 1 }
+            guard song.hasSections else {
+                plan.cues.append(PlannedCue(click: k, slide: c.slide, sectionId: "",
+                                            progress: (time / duration * 1_000_000).rounded() / 1_000_000,
+                                            beat: 0, sectionType: c.group, text: c.text, time: time))
+                continue
+            }
+            let beat = keptInSection(min(time * song.tempo / 60, total - 0.01),
+                                     clicked: (c.sung ?? c.time) * song.tempo / 60, starts: starts,
+                                     plays: { firstIndex[arrangement[$0].id] == $0 })
+            let i = starts.lastIndex { $0 <= beat } ?? 0
+            let s = arrangement[i]
+            guard firstIndex[s.id] == i else {
+                if !repeated.contains(s.type) { repeated.append(s.type) }
+                continue
+            }
+            plan.cues.append(PlannedCue(click: k, slide: c.slide, sectionId: s.id,
+                                        progress: ((beat - starts[i]) / s.beats * 1_000_000).rounded() / 1_000_000,
+                                        beat: beat, sectionType: s.type, text: c.text, time: time))
+        }
+        let unsure = clicks.filter { !$0.removed && $0.note != nil }.count
+        if unsure > 0 {
+            plan.warnings.append("\(unsure) slide\(unsure == 1 ? " wasn't" : "s weren't") heard clearly in the recording. "
+                                 + "Check the ones marked in the list.")
+        }
+        if tight > 0 {
+            plan.warnings.append("\(tight) slide\(tight == 1 ? " shows" : "s show") less than a second before "
+                                 + "\(tight == 1 ? "it's" : "they're") sung, because the line before is still going. "
+                                 + "If a sung line is split across two slides, moving the split fixes it.")
+        }
+        if !repeated.isEmpty { plan.warnings.append(repeatedNote(repeated)) }
+        return plan
+    }
+
     /// The clicks that become cues: see `cleaned`.
     public static func deslip(_ raw: [SlideClick]) -> [SlideClick] {
         cleaned(raw).kept.map { raw[$0] }
@@ -262,7 +341,7 @@ public enum CueEngine {
         var takenBack: [Int] = []
         for (k, i) in live.enumerated() {
             let c = raw[i]
-            if c.edited { kept.append(i); continue }
+            if c.edited || c.isExact { kept.append(i); continue }
             if k + 1 < live.count, !raw[live[k + 1]].edited, raw[live[k + 1]].time - c.time < 0.6 { continue }
             if let last = kept.last, c.slide < raw[last].slide,
                let j = kept.lastIndex(where: { raw[$0].slide == c.slide }),
@@ -275,6 +354,11 @@ public enum CueEngine {
             kept.append(i)
         }
         return (kept, takenBack)
+    }
+
+    static func repeatedNote(_ types: [String]) -> String {
+        "Prime plays the same section more than once (" + types.joined(separator: ", ") + "). Its cues fire every "
+            + "time it plays, so slides clicked during the repeat were left out."
     }
 
     static func takenBackNote(_ n: Int) -> String {

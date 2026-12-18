@@ -24,8 +24,9 @@ if [ -n "${RELEASE:-}" ] && [ ! -f "$SPARKLE_KEY" ]; then
     echo "no update-signing key at $SPARKLE_KEY (see README › Releasing)"; exit 1
 fi
 
-swift build -c release --arch arm64 --arch x86_64
-BIN_DIR=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
+# Everything it downloads is public; without this SwiftPM can wait on a keychain prompt.
+swift build --disable-keychain -c release --arch arm64 --arch x86_64
+BIN_DIR=$(swift build --disable-keychain -c release --arch arm64 --arch x86_64 --show-bin-path)
 
 APP="dist/Prime Cue Recorder.app"
 rm -rf "$APP" dist/PrimeCueRecorder.zip dist/PrimeCueRecorder.dmg dist/appcast.xml
@@ -33,6 +34,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 cp "$BIN_DIR/PrimeCueRecorder" "$APP/Contents/MacOS/PrimeCueRecorder"
 cp art/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$BIN_DIR/whisper.framework" "$APP/Contents/Frameworks/whisper.framework"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -81,6 +83,7 @@ for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Upda
     fi
 done
 codesign "$@" "$APP/Contents/Frameworks/Sparkle.framework"
+codesign "$@" "$APP/Contents/Frameworks/whisper.framework"
 codesign "$@" "$APP"
 echo "Built $APP $VERSION ($BUILD)"
 

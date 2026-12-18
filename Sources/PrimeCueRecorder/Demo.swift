@@ -1,8 +1,9 @@
 #if DEBUG
 import AppKit
 import CueCore
+import CueListen
 
-/// PCR_DEMO=ready|recording|review|edit|waiting|saved|shift|access|update swift run (add -clock for a song without sections) — sample data for checking the UI
+/// PCR_DEMO=ready|recording|review|timing|timed|tap|offline|edit|waiting|saved|shift|access|update swift run (add -clock for a song without sections) — sample data for checking the UI
 /// without ProPresenter or a Prime library.
 extension AppModel {
     func loadDemo(_ demo: String) {
@@ -77,6 +78,35 @@ extension AppModel {
             clicks.insert(SlideClick(time: seven + 1, slide: 8, group: "Chorus", text: lines[6].1), at: 6)
             clicks.insert(SlideClick(time: seven + 2, slide: 7, group: "Chorus", text: lines[5].1), at: 7)
             self.phase = .review
+        case "timing", "timed", "tap", "offline":
+            let deck = [DeckSlide(number: 1, group: "Intro", text: "")]
+                + lines.enumerated().map { DeckSlide(number: $0 + 2, group: $1.0, text: $1.1) }
+                + [DeckSlide(number: 12, group: "Interlude", text: "")]
+            decks = ["v": deck]
+            let sung = clicks
+            clicks = []
+            if phase != "timed" {
+                connection = .failed("Can't reach ProPresenter")
+                playlistItems = []
+            }
+            if phase == "timing" {
+                let session = TimingSession(model: self, song: song!, artist: "Bethel Music")
+                session.source = "screenshots"
+                session.results = [
+                    Video(id: "a", title: "Goodness of God (Official Lyric Video)", channel: "Bethel Music", duration: 88),
+                    Video(id: "b", title: "Goodness of God (LIVE)", channel: "Bethel Music", duration: 297),
+                ]
+                session.recording = .video(session.results[0])
+                timing = session
+            } else if phase == "timed" {
+                let placed = SungTiming.place(deck, heard: sung.flatMap { c in
+                    c.text.split(separator: " ").enumerated().map { HeardWord(time: c.time + Double($0) * 0.4, text: String($1)) }
+                }.filter { !$0.text.contains("friend") })
+                review(timed: SungTiming.clicks(placed, duration: 88, lead: sungLeadSeconds), slides: deck)
+            } else if phase == "tap" {
+                startTapping()
+                for _ in 0..<4 { tap() }
+            }
         case "waiting": saveState = .waitingForPrime
         case "shift":
             clicks = []
@@ -105,6 +135,76 @@ extension AppModel {
                                + "then save them to the cloud.")
         default: clicks = []
         }
+    }
+
+    /// PCR_TRY=<Prime version id> PCR_SHOTS=a.png:b.png PCR_QUERY="song artist" runs Time from Recording on
+    /// the real library with the best search result, and stops at the review screen. Nothing is saved.
+    func tryTiming() {
+        let env = ProcessInfo.processInfo.environment
+        NSApplication.shared.setActivationPolicy(.regular)
+        versionId = env["PCR_TRY"]
+        openTiming()
+        guard let session = timing else { print("TRY no song"); return }
+        if let query = env["PCR_QUERY"] { session.query = query }
+        print("TRY query:", session.query, "length:", session.length ?? 0)
+        session.take((env["PCR_SHOTS"] ?? "").split(separator: ":").map { URL(fileURLWithPath: String($0)) })
+        session.search()
+        Task {
+            let begun = Date()
+            while session.searching || session.readingSlides { try? await Task.sleep(for: .milliseconds(100)) }
+            print("TRY \(session.slides.count) slides, missing \(session.missing), best:", session.results.first?.title ?? "-",
+                  session.results.first.map(session.isSameLength) ?? false)
+            if let best = session.results.first { session.recording = .video(best) }
+            session.start { self.timing = nil }
+            var last: TimingSession.Work?
+            while session.work != nil {
+                if case .listen(.listening)? = session.work {} else if last != session.work { print("TRY", session.work!) }
+                last = session.work
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            print(String(format: "TRY done in %.0fs:", Date().timeIntervalSince(begun)), phase, session.error ?? "no error",
+                  "cues:", plan?.cues.count ?? 0, plan?.warnings ?? [])
+            NSApplication.shared.activate()
+        }
+    }
+
+    /// PCR_MOVE=<copy of a Prime database> moves saved cues both ways the app can (Shift Lyric Cues, and
+    /// Earlier in Saved Cues then Save), checking that Prime's copy and the screen both follow. Quit Prime first.
+    func tryMoving(copy: String) {
+        guard !PrimeDB.primeIsRunning else { print("MOVE quit Prime first"); exit(1) }
+        db = PrimeDB(url: URL(fileURLWithPath: copy), backupDir: FileManager.default.temporaryDirectory)
+        var bad = 0
+        func check(_ what: String, _ ok: Bool) { print("MOVE", ok ? "ok  " : "FAIL", what); if !ok { bad += 1 } }
+        do {
+            setlists = try db!.setlists()
+            for list in setlists {
+                setlistId = list.id
+                for id in songs.filter({ $0.isMusic && $0.lyricCues > 0 }).map(\.id) {
+                    versionId = id
+                    func shown() -> [Double] { savedRows.filter { $0.time != nil }.map { $0.time! }.sorted() }
+                    func stored() throws -> [Double] {
+                        let song = try db!.song(versionId: id)
+                        return try db!.cues(versionId: id, note: notes.lyric)
+                            .compactMap { CueShift.seconds(sectionId: $0.sectionId, progress: $0.progress, in: song) }.sorted()
+                    }
+                    func moved(_ a: [Double], _ b: [Double], by s: Double) -> Bool {
+                        a.count == b.count && !a.isEmpty && zip(a, b).allSatisfy { abs($1 - max($0 + s, 0)) < 0.02 }
+                    }
+                    let name = songs.first { $0.id == id }?.name ?? id
+                    let before = try stored()
+                    shiftLyrics(seconds: -0.5, adjustLead: false)
+                    check("\(name): Shift moves the cues in Prime", moved(before, try stored(), by: -0.5))
+                    check("\(name): Shift shows the new times", shown() == (try stored()))
+                    let middle = try stored()
+                    nudgeSaved(.all, by: -0.5)
+                    save()
+                    check("\(name): Earlier + Save moves the cues in Prime", moved(middle, try stored(), by: -0.5))
+                    check("\(name): Earlier + Save shows the new times", shown() == (try stored()))
+                }
+            }
+        } catch { check("\(error)", false) }
+        print("MOVE done, \(bad) failed")
+        exit(bad == 0 ? 0 : 1)
     }
 }
 #endif

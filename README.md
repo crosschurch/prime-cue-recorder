@@ -9,6 +9,12 @@ Mac app that sets up ProPresenter MIDI cues in Loop Community Prime each week: t
 3. Songs without lyric cues are flagged. For each one: press **Record**, play the song in Prime from the top, click through the slides in ProPresenter, press **Stop**, check the cues, and **Keep**. It moves on to the next song that needs lyrics. Items with no music (tempo 0, like announcements) are skipped.
 4. Press **Save to Prime**. Prime must be closed while saving; the app waits for it. Then open Prime, check the songs, and save them to the cloud.
 
+**Time from Recording.** Instead of clicking along, give the app a recording of the song: search YouTube in the app, or drop in an audio or video file. It lines the recording up with the song's stems in Prime (and refuses another edit, tempo or performance), subtracts the instrument stems to leave the vocal, finds when each word is sung with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and matches the words to the slides. Each line shows 1.5 seconds before it's sung (adjustable), but waits for the line before it; blank slides come after the last word. The result opens in the same review list as a recording, with slides it wasn't sure about marked. Takes about a minute. The song has to be downloaded in Prime.
+
+The slides come from ProPresenter when it's connected. When it isn't, e.g. it's on the computer at church, drop in or paste screenshots of its slide grid with the numbered color bars showing; overlapping screenshots are fine. Slides are remembered per song in `~/Library/Application Support/Prime Cue Recorder/slides.json`. With slides in, **Tap Through Slides** records a take with the Space bar in the app itself, and the playlist item can be typed as a number.
+
+It downloads a 574 MB speech model once (checked against its SHA-256), and uses `yt-dlp` for YouTube: Homebrew's if it's installed, else its own copy from yt-dlp's releases, refreshed if YouTube stops working with it.
+
 **Timing.** The first click in each ProPresenter group (Verse 1, Chorus…) is lined up with the matching Prime section, so a take needs to play straight through without stopping or looping. Every cue then fires 0.5 seconds before the click (adjustable) to cover MIDI delay between Prime and ProPresenter.
 
 **Songs without sections** (uploaded songs, songs with tempo changes) are timed by the clock instead. Prime stores their cues as a fraction of the whole song, so the app reads the song's length from its downloaded stems, and after recording asks where the first slide lands in the song (it starts from the recorded time, which is right when Record and Play were pressed together). The rest follow the clicks.
@@ -50,6 +56,10 @@ Signing and notarization come from `~/.config/jcss/release.env` on Josh's Mac. P
 
 The feed is signed with the update key at `~/.config/prime-cue-recorder/sparkle-ed25519.key` (an ed25519 seed, base64; its public half is `SUPublicEDKey` in `build-app.sh`). Keep a copy somewhere safe: without it, installed copies can't be updated, and a new key needs everyone to reinstall by hand. Only release builds update themselves; `UPDATE_FEED=<url>` points a local build at a feed to test updating.
 
-`PCR_DEMO=review swift run` (also `ready`, `recording`, `waiting`, `saved`, `shift`; add `-clock` for a song without sections) opens a screen with sample data, without ProPresenter or Prime.
+`PCR_DEMO=review swift run` (also `ready`, `timing`, `timed`, `tap`, `offline`, `recording`, `waiting`, `saved`, `shift`; add `-clock` for a song without sections) opens a screen with sample data, without ProPresenter or Prime.
+
+`PCR_TRY=<Prime version id> PCR_SHOTS=a.png:b.png swift run PrimeCueRecorder` runs Time from Recording on the real library, up to the review screen, without saving. `RealSongTests` does the same from the command line and can compare with known-good cues. Don't commit screenshots, lyrics or audio: the repo is public.
+
+If `swift build` hangs on a download, it's waiting on a keychain prompt: add `--disable-keychain`.
 
 `PRIME_TEST_DB=/path/to/copy.sqlite swift test` also tests saving against a copy of a real Prime database.

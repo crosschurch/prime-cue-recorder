@@ -248,21 +248,50 @@ public final class PrimeDB {
         }
     }
 
-    /// The longest of a song's downloaded stems. Prime keeps them as <track localId>.m4a in a
-    /// Tracks folder a couple of oddly named folders down from Documents/PRIME.
-    static func audioDuration(trackIds: [String]) -> Double? {
+    /// A song's downloaded stems, without the click and guide tracks.
+    public func stems(versionId: String) throws -> (instruments: [URL], vocals: [URL]) {
+        let tracks = try withDB(readonly: true) { db in
+            try query(db, """
+                SELECT t.localId, t.category FROM track t JOIN multitrackVersion v ON v.multitrackId = t.multitrackId
+                WHERE v.localId = ?
+                """, [versionId])
+        }
+        var found: (instruments: [URL], vocals: [URL]) = ([], [])
+        for track in tracks {
+            let category = track[1] ?? ""
+            guard !category.contains("clickAndCues"), let url = Self.audioFile(trackId: track[0] ?? "") else { continue }
+            if category.contains("vocals") { found.vocals.append(url) } else { found.instruments.append(url) }
+        }
+        return found
+    }
+
+    /// The song's artist, to search for its recording. Nil if this Prime library doesn't keep it.
+    public func artist(versionId: String) -> String? {
+        let rows = try? withDB(readonly: true) { db in
+            try query(db, """
+                SELECT m.artist FROM multitrack m JOIN multitrackVersion v ON v.multitrackId = m.localId WHERE v.localId = ?
+                """, [versionId])
+        }
+        return rows?.first?[0]
+    }
+
+    /// Prime keeps stems as <track localId>.m4a in a Tracks folder a couple of oddly named folders
+    /// down from Documents/PRIME.
+    static func audioFile(trackId: String) -> URL? {
         let fm = FileManager.default
         let root = containerDocs.appendingPathComponent("PRIME")
         let level1 = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        let folders = level1.flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
-            .map { $0.appendingPathComponent("Tracks") }
+        return level1.flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
+            .map { $0.appendingPathComponent("Tracks/\(trackId).m4a") }
+            .first { fm.fileExists(atPath: $0.path) }
+    }
+
+    /// The longest of a song's downloaded stems.
+    static func audioDuration(trackIds: [String]) -> Double? {
         let lengths = trackIds.compactMap { id -> Double? in
-            for folder in folders {
-                let url = folder.appendingPathComponent("\(id).m4a")
-                guard let file = try? AVAudioFile(forReading: url), file.fileFormat.sampleRate > 0 else { continue }
-                return Double(file.length) / file.fileFormat.sampleRate
-            }
-            return nil
+            guard let url = audioFile(trackId: id), let file = try? AVAudioFile(forReading: url),
+                  file.fileFormat.sampleRate > 0 else { return nil }
+            return Double(file.length) / file.fileFormat.sampleRate
         }
         return lengths.max()
     }
@@ -432,6 +461,16 @@ public final class PrimeDB {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: beats, options: [.sortedKeys, .prettyPrinted])
             .write(to: dir.appendingPathComponent("\(song.versionId).json"))
+        // Every cue, also slides fired more than once, for `prime.py write --if-unchanged`.
+        var all: [[Double]] = []
+        for c in cues {
+            guard let s = byId[c.sectionId] else { continue }
+            let beat = s.startBeat + c.progress * s.beats
+            all.append([(beat * 1000).rounded() / 1000, Double(c.velocity)])
+        }
+        all.sort { $0[0] == $1[0] ? $0[1] < $1[1] : $0[0] < $1[0] }
+        try JSONSerialization.data(withJSONObject: all)
+            .write(to: dir.appendingPathComponent("\(song.versionId).cues.json"))
     }
 
     // MARK: SQLite plumbing

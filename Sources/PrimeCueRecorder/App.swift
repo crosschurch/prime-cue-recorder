@@ -53,6 +53,7 @@ struct ContentView: View {
         .sheet(isPresented: $showSetup) {
             SettingsView(model: model, isFirstRun: true)
         }
+        .sheet(item: $model.timing) { TimingSheet(session: $0) }
         .sheet(isPresented: $model.showShift) {
             ShiftSheet(model: model)
         }
@@ -326,16 +327,24 @@ private struct PlaylistCueCard: View {
                      + "like a medley. They're left as they are.")
                     .font(.callout)
             } else {
-                Picker("ProPresenter item", selection: binding) {
-                    Text("None").tag(Int?.none)
-                    ForEach(model.playlistItems.filter { $0.type != "header" }) { item in
-                        Text("\(model.itemNumber(item)). \(item.name)").tag(Optional(model.itemNumber(item)))
+                if !model.playlistItems.isEmpty {
+                    Picker("ProPresenter item", selection: binding) {
+                        Text("None").tag(Int?.none)
+                        ForEach(model.playlistItems.filter { $0.type != "header" }) { item in
+                            Text("\(model.itemNumber(item)). \(item.name)").tag(Optional(model.itemNumber(item)))
+                        }
                     }
                 }
-                .disabled(model.playlistItems.isEmpty)
                 if model.playlistItems.isEmpty {
-                    Text("Connect to ProPresenter to match this song to the playlist.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        Text("ProPresenter isn't connected. Type the item's number in its playlist, counting from 1 at the top"
+                             + (model.countHeaders ? ", headers included." : ", without headers."))
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("Item", value: Binding { model.itemNumbers[entry.id] } set: { model.typeItem($0.flatMap { (1...127).contains($0) ? $0 : nil }, for: entry.id) },
+                                  format: .number, prompt: Text("e.g. 6"))
+                            .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 70)
+                    }
                 }
             }
         }
@@ -402,14 +411,22 @@ private struct LyricsCard: View {
             } else {
                 Text(caption).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if entry.lyricCues == 0 || model.pendingLyrics[entry.id] != nil { Steps() }
+                if isConnected && (entry.lyricCues == 0 || model.pendingLyrics[entry.id] != nil) { Steps() }
                 HStack {
                     if model.pendingLyrics[entry.id] != nil {
                         Button("Discard Recording", role: .destructive) { model.forget(entry.id) }
                             .glassButton()
                     }
                     Spacer()
-                    RecordButton(isRecording: false) { model.startRecording() }
+                    if !isConnected, model.decks[entry.id]?.isEmpty == false {
+                        Button("Tap Through Slides", systemImage: "hand.tap") { model.startTapping() }
+                            .glassButton().controlSize(.extraLarge)
+                            .help("Play the song in Prime and press Space here for each slide. ProPresenter isn't needed.")
+                    }
+                    timingButton
+                        .controlSize(.extraLarge)
+                        .help("Find when each line is sung in a recording of the song, and place the slides from that")
+                    if isConnected { RecordButton(isRecording: false) { model.startRecording() } }
                 }
             }
         }
@@ -417,7 +434,21 @@ private struct LyricsCard: View {
         .glassCard(shape: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
+    @ViewBuilder private var timingButton: some View {
+        let button = Button("Time from Recording…", systemImage: "waveform") { model.openTiming() }
+        if isConnected { button.glassButton() } else { button.glassProminentButton() }
+    }
+
+    private var isConnected: Bool {
+        if case .connected = model.connection { true } else { false }
+    }
+
     private var caption: String {
+        if !isConnected && entry.lyricCues == 0 && model.pendingLyrics[entry.id] == nil {
+            return "ProPresenter isn't connected, so the app can't follow your clicks there. Time from Recording works "
+                + "without it, from screenshots of the slides. Once the slides are in, you can also tap through them here "
+                + "while the song plays."
+        }
         if model.pendingLyrics[entry.id] != nil {
             return "Recorded and waiting to be saved. Record again to replace it."
         }
@@ -476,7 +507,8 @@ private struct RecordingView: View {
                             Text(start, style: .timer).monospacedDigit().foregroundStyle(.secondary)
                         }
                     }
-                    Text(model.presentationName.map { "Following “\($0)” in ProPresenter" }
+                    Text(model.tapping != nil ? "Play the song in Prime and press Space for each slide; ← takes the last one back"
+                         : model.presentationName.map { "Following “\($0)” in ProPresenter" }
                          ?? "Play the song in Prime and click the first slide")
                         .foregroundStyle(.secondary)
                 }
@@ -486,6 +518,8 @@ private struct RecordingView: View {
             .padding(18)
             .glassCard(shape: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
+            if model.tapping != nil { TapCard(model: model) }
+
             if model.otherPresentationClicks > 0 {
                 Label("Ignored \(model.otherPresentationClicks) click(s) in another presentation",
                       systemImage: "info.circle")
@@ -494,7 +528,8 @@ private struct RecordingView: View {
 
             if model.clicks.isEmpty {
                 ContentUnavailableView("Waiting for the First Slide", systemImage: "cursorarrow.click.2",
-                                       description: Text("Slides you click in ProPresenter show up here."))
+                                       description: Text(model.tapping != nil ? "Slides you've shown are listed here."
+                                                         : "Slides you click in ProPresenter show up here."))
             } else {
                 // Like a chat: the newest slide comes in at the bottom and the list follows it, all
                 // of it, down to a marker under the last row.
@@ -527,6 +562,33 @@ private struct RecordingView: View {
     }
 }
 
+/// The next slide, big, to tap through a song without ProPresenter.
+private struct TapCard: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let next = model.nextTap {
+                Text("Next: slide \(next.number)" + (next.group.isEmpty ? "" : "  ·  \(next.group)")).foregroundStyle(.secondary)
+                Text(next.isBlank ? "Blank" : next.text).font(.title.weight(.semibold)).multilineTextAlignment(.center)
+                    .foregroundStyle(next.isBlank ? .secondary : .primary).frame(minHeight: 76)
+            } else {
+                Text("That was the last slide. Press Stop.").font(.title2).frame(minHeight: 76)
+            }
+            HStack {
+                Button("Take Back", systemImage: "arrow.uturn.backward") { model.untap() }
+                    .glassButton().keyboardShortcut(.leftArrow, modifiers: []).disabled(model.clicks.isEmpty)
+                Button("Show Slide", systemImage: "hand.tap") { model.tap() }
+                    .glassProminentButton().keyboardShortcut(.space, modifiers: []).disabled(model.nextTap == nil)
+            }
+            .controlSize(.extraLarge)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(20)
+        .glassCard(shape: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+}
+
 // MARK: Review
 
 private struct ReviewView: View {
@@ -542,12 +604,19 @@ private struct ReviewView: View {
             if let cue = cues[i] {
                 return CueListRow(id: "\(i)", slide: cue.slide, group: pretty(cue.sectionType), text: cue.text,
                                   trailing: cue.time.map { clock($0) } ?? String(format: "beat %.2f", cue.beat),
-                                  nudge: click.nudge, status: click.edited ? "Edited" : nil)
+                                  nudge: click.nudge, status: click.edited ? "Edited" : status(click, fires: cue.time))
             }
             guard click.removed || takenBack.contains(i) else { return nil }
             return CueListRow(id: "\(i)", slide: click.slide, group: click.group, text: click.text, trailing: "",
                               status: click.removed ? "Removed" : "Clicked early, taken back", isOut: true)
         }
+    }
+
+    /// For slides timed from a recording: what to check, or how far ahead of the line it shows.
+    private func status(_ click: SlideClick, fires: Double?) -> String? {
+        if let note = click.note { return note }
+        guard let sung = click.sung, let fires else { return nil }
+        return String(format: "%.1fs before it's sung", max(0, sung - fires))
     }
 
     private var actions: CueActions {
@@ -569,16 +638,25 @@ private struct ReviewView: View {
                             Text(String(format: "Lined up with %d section changes, within ±%.1f beats",
                                         plan.anchors, err))
                                 .foregroundStyle(.secondary)
+                        } else if model.isTimed {
+                            Text("Timed from the recording").foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
-                    Stepper(value: $model.leadSeconds, in: 0...2, step: 0.1) {
-                        Text(String(format: "Fire %.1fs early", model.leadSeconds)).monospacedDigit()
+                    if model.isTimed {
+                        Stepper(value: $model.sungLeadSeconds, in: 0...3, step: 0.1) {
+                            Text(String(format: "Show %.1fs before it's sung", model.sungLeadSeconds)).monospacedDigit()
+                        }
+                        .help("Lines wait for the one before when it's still being sung, so some show a little later than this.")
+                    } else {
+                        Stepper(value: $model.leadSeconds, in: 0...2, step: 0.1) {
+                            Text(String(format: "Fire %.1fs early", model.leadSeconds)).monospacedDigit()
+                        }
+                        .help("Covers the delay between Prime sending MIDI and ProPresenter changing slides.")
                     }
-                    .help("Covers the delay between Prime sending MIDI and ProPresenter changing slides.")
                 }
 
-                if model.song?.hasSections == false {
+                if model.song?.hasSections == false && !model.isTimed {
                     FirstSlideCard(model: model)
                 }
 
@@ -613,7 +691,7 @@ private struct ReviewView: View {
             .safeAreaInset(edge: .bottom) {
                 GlassGroup {
                     HStack {
-                        Button("Record Again", systemImage: "arrow.counterclockwise", role: .destructive) {
+                        Button(model.isTimed ? "Start Over" : "Record Again", systemImage: "arrow.counterclockwise", role: .destructive) {
                             model.discard()
                         }
                         .glassButton()
@@ -694,6 +772,11 @@ private struct SavedCuesCard: View {
             }
             Text(caption).font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if rows.contains(where: \.stopped) {
+                Label("Some cues can't move any further. Prime ties a cue to its section, so one in a section that "
+                      + "plays more than once stops at that section's edge, as does one at the start or end of the song.",
+                      systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary)
+            }
             BulkMoveBar(count: { group in
                             rows.filter { !$0.edit.removed && group.contains(group: $0.group, text: $0.text ?? "-") }.count
                         },
@@ -722,7 +805,8 @@ private struct SavedCuesCard: View {
 
     private func listRow(_ row: AppModel.SavedRow) -> CueListRow {
         let edit = row.edit
-        let status = edit.added != nil ? "New" : edit.removed ? "Removed" : edit.slide != nil ? "Renumbered" : nil
+        let status = edit.added != nil ? "New" : edit.removed ? "Removed" : edit.slide != nil ? "Renumbered"
+            : row.stopped ? "Stops at its section's edge" : nil
         return CueListRow(id: row.id, slide: row.slide, group: row.group, text: row.text ?? "Slide \(row.slide)",
                           trailing: row.newTime.map { clock($0) } ?? "", nudge: edit.nudge,
                           status: status, isOut: edit.removed)
@@ -1048,7 +1132,7 @@ extension View {
 
 
 /// 83.4 -> "1:23.4"
-private func clock(_ seconds: Double, tenths: Bool = true) -> String {
+func clock(_ seconds: Double, tenths: Bool = true) -> String {
     let t = max(0, tenths ? (seconds * 10).rounded() / 10 : seconds.rounded())
     let m = Int(t) / 60
     return tenths ? String(format: "%d:%04.1f", m, t - Double(m * 60)) : String(format: "%d:%02d", m, Int(t) % 60)

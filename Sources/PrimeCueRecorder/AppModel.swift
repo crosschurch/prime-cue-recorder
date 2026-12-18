@@ -27,6 +27,8 @@ final class AppModel {
     var ppHost: String { didSet { defaults.set(ppHost, forKey: "ppHost") } }
     var ppPort: String { didSet { defaults.set(ppPort, forKey: "ppPort") } }
     var leadSeconds: Double { didSet { defaults.set(leadSeconds, forKey: "leadSeconds") } }
+    /// For slides timed from a recording: how long before it's sung a line shows.
+    var sungLeadSeconds: Double { didSet { defaults.set(sungLeadSeconds, forKey: "sungLeadSeconds") } }
     var notes: CueNotes {
         didSet {
             defaults.set(try? JSONEncoder().encode(notes), forKey: "notes")
@@ -50,6 +52,8 @@ final class AppModel {
     var itemNumbers: [String: Int] = [:] {
         didSet { if itemNumbers[versionId ?? ""] != oldValue[versionId ?? ""] { Task { await loadSlides() } } }
     }
+    /// Item numbers typed in because ProPresenter isn't reachable, for songs its playlist didn't match.
+    private var typedItems: [String: Int] = [:]
     /// Songs the user chose to leave without a playlist cue this week.
     var skipPlaylistCue: Set<String> = []
 
@@ -59,6 +63,11 @@ final class AppModel {
     /// The recorded presentation's slides, for renumbering or adding a slide on the review screen.
     var recordedSlides: [(group: String, text: String)]?
     private(set) var otherPresentationClicks = 0
+    /// Slides being tapped through in this app, when ProPresenter isn't reachable.
+    private(set) var tapping: [DeckSlide]?
+    /// Slides read from screenshots or ProPresenter, by Prime version id.
+    var decks: [String: [DeckSlide]] = DeckStore.load() { didSet { DeckStore.save(decks) } }
+    var timing: TimingSession?
     var recordingStartedAt: Date?
     /// Songs without sections: where the first recorded slide lands, in seconds into the song.
     /// nil keeps the recorded timing (Record and Play pressed together).
@@ -78,7 +87,7 @@ final class AppModel {
     #endif
 
     private let defaults = UserDefaults.standard
-    private var db: PrimeDB?
+    var db: PrimeDB?
     private var recordTask: Task<Void, Never>?
     private var waitTask: Task<Void, Never>?
 
@@ -86,9 +95,12 @@ final class AppModel {
         ppHost = defaults.string(forKey: "ppHost") ?? "127.0.0.1"
         ppPort = defaults.string(forKey: "ppPort") ?? ""
         leadSeconds = defaults.object(forKey: "leadSeconds") as? Double ?? 0.5
+        sungLeadSeconds = defaults.object(forKey: "sungLeadSeconds") as? Double ?? 1.5
         notes = (defaults.data(forKey: "notes")).flatMap { try? JSONDecoder().decode(CueNotes.self, from: $0) } ?? CueNotes()
         countHeaders = defaults.object(forKey: "countHeaders") as? Bool ?? true
         #if DEBUG
+        if ProcessInfo.processInfo.environment["PCR_TRY"] != nil { loadLibrary(); tryTiming(); return }
+        if let copy = ProcessInfo.processInfo.environment["PCR_MOVE"] { tryMoving(copy: copy); return }
         if let demo = ProcessInfo.processInfo.environment["PCR_DEMO"] { loadDemo(demo); return }
         #endif
         if DiskAccess.granted || defaults.bool(forKey: "skippedDiskAccess") {
@@ -119,6 +131,7 @@ final class AppModel {
 
     var plan: CuePlan? {
         guard let song, !clicks.isEmpty else { return nil }
+        if isTimed { return CueEngine.planExact(clicks: clicks, song: song, leadSeconds: sungLeadSeconds) }
         if song.hasSections {
             return CueEngine.plan(clicks: clicks, arrangement: song.arrangement, tempo: song.tempo,
                                   leadSeconds: leadSeconds)
@@ -127,6 +140,9 @@ final class AppModel {
         return CueEngine.planByTime(clicks: clicks, duration: duration, firstSlideAt: firstSlideAt,
                                     leadSeconds: leadSeconds)
     }
+
+    /// The slides on the review screen were timed from a recording, not clicked.
+    var isTimed: Bool { clicks.contains(where: \.isExact) }
 
     /// Where the first slide lands in the song, as the review screen shows it.
     var firstSlideTime: Double {
@@ -194,11 +210,14 @@ final class AppModel {
             rematch()
             versionId = songs.contains { $0.id == selected } ? selected
                 : (songs.first { $0.needsLyrics } ?? songs.first)?.id
+            // The same song can have new cue positions (a shift, a save, edits in Prime).
+            if versionId == selected { loadSong() }
         } catch { self.error = error.localizedDescription }
     }
 
     private func loadSong() {
         savedSlides = nil
+        if let deck = versionId.flatMap({ decks[$0] }) { savedSlides = Self.byNumber(deck) }
         guard let db, let versionId else { song = nil; savedCues = []; return }
         do {
             song = try db.song(versionId: versionId)
@@ -226,6 +245,7 @@ final class AppModel {
         let time: Double?       // where it fires now
         let edit: CueEdit
         let newTime: Double?    // where it will fire once saved
+        let stopped: Bool       // can't move as far as asked, see CueShift
     }
 
     var savedRows: [SavedRow] {
@@ -239,13 +259,15 @@ final class AppModel {
             let base = CueShift.seconds(sectionId: cue.sectionId, progress: cue.progress, in: song)
             let move = edit.offset + edit.nudge
             var newTime = base
+            var stopped = false
             if move != 0 {
-                let moved = CueShift.shift([cue], in: song, by: move).moves[cue.id]
-                newTime = moved.flatMap { CueShift.seconds(sectionId: $0.sectionId, progress: $0.progress, in: song) } ?? base
+                let result = CueShift.shift([cue], in: song, by: move)
+                stopped = result.pinned > 0
+                newTime = result.moves[cue.id].flatMap { CueShift.seconds(sectionId: $0.sectionId, progress: $0.progress, in: song) } ?? base
             }
             return SavedRow(id: cue.id, slide: number,
                             group: slide?.group ?? types[cue.sectionId].map(prettySection) ?? "",
-                            text: slide?.text, time: edit.added == nil ? base : nil, edit: edit, newTime: newTime)
+                            text: slide?.text, time: edit.added == nil ? base : nil, edit: edit, newTime: newTime, stopped: stopped)
         }
         .sorted { ($0.newTime ?? 0, $0.slide) < ($1.newTime ?? 0, $1.slide) }
     }
@@ -348,7 +370,73 @@ final class AppModel {
 
     private func rematch() {
         itemNumbers = WeekSetup.match(songs: songs, items: playlistItems).mapValues { itemNumber($0) }
+            .merging(typedItems) { matched, _ in matched }
         skipPlaylistCue = []
+    }
+
+    /// Sets a song's playlist item by number, without ProPresenter's playlist to pick from.
+    func typeItem(_ number: Int?, for versionId: String) {
+        typedItems[versionId] = number
+        itemNumbers[versionId] = number
+        skipPlaylistCue.remove(versionId)
+    }
+
+    // MARK: Timing from a recording
+
+    func openTiming() {
+        guard let song else { return }
+        timing = TimingSession(model: self, song: song, artist: db?.artist(versionId: song.versionId))
+    }
+
+    func stems(of song: PrimeSong) throws -> (instruments: [URL], vocals: [URL]) {
+        guard let db else { throw PrimeError.notFound("Prime's library isn't open.") }
+        return try db.stems(versionId: song.versionId)
+    }
+
+    func review(timed: [SlideClick], slides: [DeckSlide]) {
+        clicks = timed
+        presentationName = nil
+        recordedSlides = Self.byNumber(slides)
+        saveState = .idle
+        error = nil
+        phase = .review
+    }
+
+    /// Slides by number - 1, how the rest of the app looks them up.
+    private static func byNumber(_ deck: [DeckSlide]) -> [(group: String, text: String)] {
+        let slides = Dictionary(deck.map { ($0.number, $0) }, uniquingKeysWith: { a, _ in a })
+        return (1...max(deck.map(\.number).max() ?? 1, 1)).map { (slides[$0]?.group ?? "", slides[$0]?.text ?? "") }
+    }
+
+    // MARK: Tapping through slides here
+
+    func startTapping() {
+        guard let song, let deck = decks[song.versionId], !deck.isEmpty else { return }
+        clicks = []
+        firstSlideAt = nil
+        presentationName = nil
+        recordedSlides = Self.byNumber(deck)
+        otherPresentationClicks = 0
+        error = nil
+        saveState = .idle
+        tapping = deck
+        recordingStartedAt = Date()
+        phase = .recording
+    }
+
+    /// The slide the next tap shows.
+    var nextTap: DeckSlide? {
+        guard let tapping, clicks.count < tapping.count else { return nil }
+        return tapping[clicks.count]
+    }
+
+    func tap() {
+        guard let next = nextTap, let start = recordingStartedAt else { return }
+        clicks.append(SlideClick(time: Date().timeIntervalSince(start), slide: next.number, group: next.group, text: next.text))
+    }
+
+    func untap() {
+        if tapping != nil, !clicks.isEmpty { clicks.removeLast() }
     }
 
     // MARK: Recording
@@ -416,6 +504,7 @@ final class AppModel {
     func stopRecording() {
         recordTask?.cancel()
         recordTask = nil
+        tapping = nil
         phase = clicks.isEmpty ? .ready : .review
     }
 
@@ -638,7 +727,6 @@ final class AppModel {
             pendingLyrics = [:]
             cueEdits = [:]
             loadSongs()
-            loadSong()
             var parts: [String] = []
             if playlistCount > 0 { parts.append("\(playlistCount) playlist cue\(playlistCount == 1 ? "" : "s")") }
             if lyricSongs > 0 { parts.append("lyrics for \(lyricSongs) song\(lyricSongs == 1 ? "" : "s")") }
