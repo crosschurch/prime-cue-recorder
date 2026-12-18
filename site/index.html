@@ -3,22 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prime Cue Recorder</title>
-<meta name="description" content="A free Mac app that records your ProPresenter slide clicks while a song plays in Loop Community Prime, then saves them as lyric cues in Prime.">
+<title>Sync ProPresenter Lyrics with Loop Community Prime | Prime Cue Recorder</title>
+<link rel="canonical" href="https://prime.joshcirre.com/">
+<meta name="description" content="Free Mac app that automates ProPresenter lyric slides from Loop Community Prime. Time the slides from a recording, or click through once, and Prime sends the MIDI cues from then on.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#1b1a52">
-<meta property="og:title" content="Prime Cue Recorder">
-<meta property="og:description" content="Record your ProPresenter slide clicks once. Prime advances the lyrics from then on.">
+<meta property="og:title" content="Prime Cue Recorder: sync ProPresenter with Loop Community Prime">
+<meta property="og:description" content="Set up a song once, and Loop Community Prime advances your ProPresenter lyrics from then on. Free for Mac.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://prime.joshcirre.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Prime Cue Recorder: click through your lyric slides once, and Prime runs ProPresenter after that.">
+<meta property="og:image:alt" content="Prime Cue Recorder: set up a song once, and Loop Community Prime runs your ProPresenter lyrics after that.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Prime Cue Recorder">
-<meta name="twitter:description" content="Record your ProPresenter slide clicks once. Prime advances the lyrics from then on.">
+<meta name="twitter:title" content="Prime Cue Recorder: sync ProPresenter with Loop Community Prime">
+<meta name="twitter:description" content="Set up a song once, and Loop Community Prime advances your ProPresenter lyrics from then on. Free for Mac.">
 <meta name="twitter:image" content="https://prime.joshcirre.com/og.png">
 <meta property="og:url" content="https://prime.joshcirre.com/">
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Prime Cue Recorder", "description": "Free Mac app that automates ProPresenter lyric slides from Loop Community Prime. Time the slides from a recording, or click through once, and Prime sends the MIDI cues from then on.", "url": "https://prime.joshcirre.com/", "image": "https://prime.joshcirre.com/og.png", "applicationCategory": "MultimediaApplication", "operatingSystem": "macOS 14 or later", "downloadUrl": "https://github.com/crosschurch/prime-cue-recorder/releases/latest", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I sync ProPresenter lyrics with Loop Community Prime?", "acceptedAnswer": {"@type": "Answer", "text": "Loop Community Prime can send MIDI cues while a song plays, and ProPresenter can change slides when it receives them. Prime Cue Recorder creates those cues for you. It times the slides from a recording of the song, or records your own clicks, then saves the cues into the song in Prime."}}, {"@type": "Question", "name": "Do I have to add MIDI cues in Prime by hand?", "acceptedAnswer": {"@type": "Answer", "text": "No. The app writes a cue for every lyric slide, plus one that selects the song in your ProPresenter playlist. You can still move, renumber, add or remove any of them."}}, {"@type": "Question", "name": "Can I set up songs when ProPresenter is on another computer?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. If the app can reach that computer over the network, it connects to it directly. If not, take screenshots of the slide grid and the app reads the slides from those."}}, {"@type": "Question", "name": "Does it cost anything?", "acceptedAnswer": {"@type": "Answer", "text": "No. It’s free, and the source is on GitHub. You need your own copies of Loop Community Prime and ProPresenter."}}, {"@type": "Question", "name": "Is it made by Loop Community?", "acceptedAnswer": {"@type": "Answer", "text": "No. It’s an independent app from Cross Church, and isn’t affiliated with Loop Community or Renewed Vision."}}]}]</script>
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <style>
@@ -65,7 +67,9 @@
   h1, h2, h3 {
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
     letter-spacing: -0.02em;
+    text-wrap: balance;
   }
+  .lede, .intro { text-wrap: pretty; }
 
   /* Hero: the icon's own colors */
   .hero {
@@ -229,6 +233,12 @@
   .checklist strong { display: block; margin-bottom: 2px; }
   .checklist span { color: var(--muted); font-size: 16px; }
 
+  /* Questions */
+  .faq { max-width: 760px; margin-top: 40px; }
+  .faq div { padding: 24px 0; border-top: 1px solid var(--line); }
+  .faq h3 { font-size: 19px; margin: 0 0 8px; letter-spacing: -0.01em; }
+  .faq p { margin: 0; color: var(--muted); }
+
   /* Closing call to action */
   .cta {
     text-align: center;
@@ -265,9 +275,9 @@
 <header class="hero">
   <div class="wrap">
     <img class="app-icon" src="icon.png" width="148" height="148" alt="">
-    <p class="eyebrow">For church production teams</p>
+    <p class="eyebrow">For Loop Community Prime and ProPresenter</p>
     <h1>Prime Cue Recorder</h1>
-    <p class="lede">Click through your lyric slides once while the song plays in Prime. From then on, Prime advances ProPresenter for you.</p>
+    <p class="lede">Sync your ProPresenter lyrics with Loop Community Prime. Set up a song once, and Prime changes the slides for you from then on.</p>
     <a class="download" href="https://github.com/crosschurch/prime-cue-recorder/releases/latest/download/PrimeCueRecorder.dmg">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"/><path d="m6 11 6 6 6-6"/><path d="M5 20h14"/></svg>
       Download for Mac
@@ -283,12 +293,12 @@
   <section id="how">
     <div class="wrap">
       <p class="kicker">How it works</p>
-      <h2>Record a song once.<br>Prime runs the slides after that.</h2>
-      <p class="intro">No typing in beat numbers or dragging cues around in Prime. Just do what you already do on a Sunday.</p>
+      <h2>Record a song once.<br>Loop Community Prime runs the slides.</h2>
+      <p class="intro">No typing in beat numbers or dragging MIDI cues around in Prime. Just do what you already do on a Sunday, or let the app <a href="#recording">time the slides from a recording</a>.</p>
       <ol class="steps">
         <li>
           <h3>Press Record and play the song</h3>
-          <p>Pick the song from this week's setlist, press Record, and start it in Prime from the top.</p>
+          <p>Pick the song from this week's setlist, press Record, and start it in Loop Community Prime from the top.</p>
         </li>
         <li>
           <h3>Click through the slides</h3>
@@ -302,8 +312,24 @@
     </div>
   </section>
 
-  <section class="soft">
+  <section class="soft" id="recording">
     <div class="wrap">
+      <div class="split">
+        <div class="copy">
+          <p class="kicker">New: Time from Recording</p>
+          <h2>Or let it listen for you.</h2>
+          <p class="intro">Search YouTube for the song or drop in an audio or video file. The app finds when each line is sung and places its slide about a second and a half before. The recording has to be the same version you have in Prime, and the listening happens on your Mac.</p>
+        </div>
+        <img src="timing.png" width="880" height="620" alt="Time from Recording for Goodness of God: YouTube results on the left, one marked the same length as Prime, and the song's numbered slides read from screenshots on the right." loading="lazy">
+      </div>
+      <div class="split flip">
+        <div class="copy">
+          <p class="kicker">Away from the booth</p>
+          <h2>Works without ProPresenter nearby.</h2>
+          <p class="intro">ProPresenter at church, Prime on your laptop? Drop in screenshots of the slide grid and the app reads every slide. You can time them from a recording, or tap through them with the Space bar while the song plays in Prime.</p>
+        </div>
+        <img src="tap.png" width="1120" height="693" alt="Tapping through slides in the app: the next slide's words in large type, a Show Slide button, and the slides already shown below." loading="lazy">
+      </div>
       <div class="split">
         <div class="copy">
           <p class="kicker">Lined up with the song</p>
@@ -314,7 +340,7 @@
       </div>
       <div class="split flip">
         <div class="copy">
-          <p class="kicker">Any song in Prime</p>
+          <p class="kicker">Any song in Loop Community Prime</p>
           <h2>Even songs without sections.</h2>
           <p class="intro">Uploaded songs and songs with tempo changes are timed by the clock. Tell the app where the first slide lands and the rest follow your clicks.</p>
         </div>
@@ -335,7 +361,7 @@
     <div class="wrap center">
       <p class="kicker">Built for every week</p>
       <h2>Set up Sunday in minutes.</h2>
-      <p class="intro">Open ProPresenter and the app, and it walks you through this week's setlist.</p>
+      <p class="intro">The app walks you through this week's Loop Community Prime setlist, song by song.</p>
     </div>
     <div class="wrap features">
       <div>
@@ -356,7 +382,7 @@
       <div>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
         <h3>Backed up first</h3>
-        <p>Every save copies Prime's library to Documents/PrimeBackups. Lights and other cues are never touched.</p>
+        <p>Every save copies your Loop Community Prime library to Documents/PrimeBackups. Lights and other cues are never touched.</p>
       </div>
       <div>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
@@ -380,7 +406,7 @@
         <li>
           <div>
             <strong>Turn on Network in ProPresenter.</strong>
-            <span>In ProPresenter, go to Settings › Network and check Enable Network, then enter the same port in the app. That's how it sees your slide clicks.</span>
+            <span>In ProPresenter, go to Settings › Network and check Enable Network, then enter the same port in the app. That's how it sees your slide clicks. Can't reach that computer? Use screenshots instead.</span>
           </div>
         </li>
         <li>
@@ -396,6 +422,35 @@
           </div>
         </li>
       </ul>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <p class="kicker">Questions</p>
+      <h2>Loop Community Prime and ProPresenter</h2>
+      <div class="faq">
+        <div>
+          <h3>How do I sync ProPresenter lyrics with Loop Community Prime?</h3>
+          <p>Loop Community Prime can send MIDI cues while a song plays, and ProPresenter can change slides when it receives them. Prime Cue Recorder creates those cues for you. It times the slides from a recording of the song, or records your own clicks, then saves the cues into the song in Prime.</p>
+        </div>
+        <div>
+          <h3>Do I have to add MIDI cues in Prime by hand?</h3>
+          <p>No. The app writes a cue for every lyric slide, plus one that selects the song in your ProPresenter playlist. You can still move, renumber, add or remove any of them.</p>
+        </div>
+        <div>
+          <h3>Can I set up songs when ProPresenter is on another computer?</h3>
+          <p>Yes. If the app can reach that computer over the network, it connects to it directly. If not, take screenshots of the slide grid and the app reads the slides from those.</p>
+        </div>
+        <div>
+          <h3>Does it cost anything?</h3>
+          <p>No. It’s free, and the source is on GitHub. You need your own copies of Loop Community Prime and ProPresenter.</p>
+        </div>
+        <div>
+          <h3>Is it made by Loop Community?</h3>
+          <p>No. It’s an independent app from Cross Church, and isn’t affiliated with Loop Community or Renewed Vision.</p>
+        </div>
+      </div>
     </div>
   </section>
 
